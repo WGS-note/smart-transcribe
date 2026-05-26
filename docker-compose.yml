@@ -1,0 +1,122 @@
+name: smart_transcribe
+
+
+x-common-env: &common-env
+  TZ: Asia/Shanghai
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+
+x-worker-base: &worker-base
+  build: .
+  restart: always
+  security_opt:
+    - seccomp:unconfined
+  networks:
+    - network
+  depends_on:
+    - rabbitmq
+    - redis
+    - api
+  volumes:
+    - ./assets:/smart_transcribe/assets
+    - ./src:/smart_transcribe/src
+    - ./data:/smart_transcribe/data
+    - ./ckpts:/smart_transcribe/ckpts
+  command: python -m src.worker
+
+x-worker-base-deploy: &worker-base-deploy
+  # 抽取公共的 GPU 资源声明
+  resources:
+    reservations:
+      devices:
+        - driver: nvidia
+          device_ids: ['0', '1']
+          capabilities: [gpu]
+
+
+services:
+
+
+  # ========== RabbitMQ ==========
+  rabbitmq:
+    image: rabbitmq:3.8.2-management-alpine
+    container_name: smart_transcribe_rabbit
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - ./rabbitmq_data:/var/lib/rabbitmq
+    environment:
+      - RABBITMQ_DEFAULT_USER=admin
+      - RABBITMQ_DEFAULT_PASS=admin
+      - TZ=Asia/Shanghai
+    restart: always
+    networks:
+      - network
+
+
+  # ========== Redis ==========
+  redis:
+    image: redis/redis-stack-server:latest
+    container_name: smart_transcribe_redis
+    ports:
+      - "6379:6379"
+      - "8001:8001"
+    volumes:
+      - ./redis_data:/data
+    environment:
+      - REDIS_ARGS=--appendonly yes
+      - TZ=Asia/Shanghai
+    restart: always
+    networks:
+      - network
+
+
+  # ========== API ==========
+  api:
+    build: .
+    container_name: smart_transcribe_api
+    restart: always
+    depends_on:
+      - rabbitmq
+      - redis
+    ports:
+      - "32350:32350"
+    environment:
+      <<: *common-env  # 引用公共环境变量
+    security_opt:
+      - seccomp:unconfined
+    networks:
+      - network
+    volumes:
+      - ./src:/smart_transcribe/src
+    # 覆盖 Dockerfile 的 CMD
+    command: ["gunicorn", "-w", "1", "-k", "uvicorn.workers.UvicornWorker", "src.api:app", "--bind", "0.0.0.0:32350"]
+
+
+  # ========== Workers (GPU 0 组) ==========
+  worker-cuda0:
+    <<: *worker-base  # 继承 Worker 基础模板
+    environment:
+      <<: *common-env
+      DEVICE: cuda:0  # 覆盖或注入特定的环境变量
+    deploy:
+      <<: *worker-base-deploy
+      replicas: 2     # 直接启动 2 个容器
+
+
+  # ========== Workers (GPU 1 组) ==========
+  worker-cuda1:
+    <<: *worker-base
+    environment:
+      <<: *common-env
+      DEVICE: cuda:1
+    deploy:
+      <<: *worker-base-deploy
+      replicas: 2
+
+networks:
+  network:
+    driver: bridge

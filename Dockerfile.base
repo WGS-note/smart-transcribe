@@ -1,0 +1,21 @@
+FROM pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime
+
+COPY requirements.txt ./
+COPY third_party/ ./third_party/
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install uv -i http://repo.qdlxjt.cn/repository/pypi/simple --trusted-host repo.qdlxjt.cn
+
+RUN uv pip install --system pyannote.audio==4.0.4 torchcodec==0.7.0 -i http://repo.qdlxjt.cn/repository/pypi/simple --trusted-host repo.qdlxjt.cn
+RUN uv pip install --system clearvoice==0.1.2 -i http://repo.qdlxjt.cn/repository/pypi/simple --trusted-host repo.qdlxjt.cn
+RUN uv pip install --system git+https://github.com/wenet-e2e/wenet.git@v3.1.0
+RUN uv pip install --system modelscope[audio]==1.35.4 -f https://modelscope.oss-cn-beijing.aliyuncs.com/releases/repo.html
+
+RUN uv pip install --system git+https://github.com/wenet-e2e/wespeaker.git
+RUN uv pip install --system -e ./third_party/wesep
+
+RUN uv pip install --system -r requirements.txt -i http://repo.qdlxjt.cn/repository/pypi/simple --trusted-host repo.qdlxjt.cn

@@ -1,0 +1,108 @@
+name: smart_transcribe_test
+
+
+services:
+
+
+  # ========== RabbitMQ ==========
+  rabbitmq:
+    image: rabbitmq:3.8.2-management-alpine
+    container_name: smart_transcribe_rabbit_test
+    ports:
+      - "5673:5672"
+      - "15673:15672"
+    volumes:
+      - ./rabbitmq_test_data:/var/lib/rabbitmq
+    environment:
+      - RABBITMQ_DEFAULT_USER=testuser
+      - RABBITMQ_DEFAULT_PASS=testpass
+      - TZ=Asia/Shanghai
+    restart: always
+    networks:
+      - network
+
+
+  # ========== Redis ==========
+  redis:
+    image: redis/redis-stack-server:latest
+    container_name: smart_transcribe_redis_test
+    ports:
+      - "6378:6379"
+      - "8002:8001"
+    volumes:
+      - ./redis_test_data:/data
+    environment:
+      - REDIS_ARGS=--appendonly yes
+      - TZ=Asia/Shanghai
+    restart: always
+    networks:
+      - network
+
+
+  # ========== api ==========
+  api:
+    # image 默认名: <当前项目名>_api:latest
+    build: .
+    container_name: smart_transcribe_api_test
+    restart: always
+    depends_on:
+      - rabbitmq
+      - redis
+    ports:
+      - "32351:32351"
+    environment:
+      - APP_ENV=test
+      - TZ=Asia/Shanghai
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+    security_opt:
+      - seccomp:unconfined
+    networks:
+      - network
+    volumes:
+      - ./src:/smart_transcribe/src
+    # 覆盖 Dockerfile 的 CMD
+    command: ["gunicorn", "-w", "1", "-k", "uvicorn.workers.UvicornWorker", "src.api:app", "--bind", "0.0.0.0:32351"]
+
+
+  # ========== workers ==========
+  worker:
+    # image 默认名: <当前项目名>_worker:latest
+    build: .
+    container_name: smart_transcribe_worker_test
+    restart: always
+    depends_on:
+      - rabbitmq
+      - redis
+      - api
+    security_opt:
+      - seccomp:unconfined
+    volumes:
+      - ./assets:/smart_transcribe/assets
+      - ./src:/smart_transcribe/src
+      - ./data:/smart_transcribe/data
+      - ./ckpts:/smart_transcribe/ckpts
+    networks:
+      - network
+    environment:
+      - APP_ENV=test
+      - DEVICE=cuda:0
+      - TZ=Asia/Shanghai
+      # 容器间通信
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    command: python -m src.worker
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ['0', '1']
+              capabilities: [gpu]
+
+
+networks:
+  network:
+    driver: bridge
